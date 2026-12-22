@@ -1,0 +1,91 @@
+# ============================================================
+# Reserved Instance Tranche-Exchange Automation — Configuration
+# ============================================================
+# Microsoft is ending general RI exchange rights in Feb 2027, which limits flexibility in rate optimization.
+# Following January 31st, 2027, all existing reserved instances will have 1 final exchange.
+# To maximize exchanges this utility will take existing reservations and exchange them into smaller tranches. This is a net new purchase.
+# This does mean additional dollars will be committed to Azure and the reservations will begin a new 36- or 12-month term.
+
+# --- Tranche sizing -------------------------------------------------------
+# Max units per new tranche RI, keyed by Azure ReservedResourceType. Add others as your fleet demands.
+# VirtualMachines is measured in instance count; SqlDatabases in vCores.
+tranche_sizes:
+  VirtualMachines: 50
+  SqlDatabases: 32
+
+# --- Naming -----------------------------------------------------------
+# Suffix appended to every new tranche RI's DisplayName. This helps identify the RI, when and how it was created, and track exchanges.
+# Also used on re-runs to recognize (and skip) RIs that have already been tranched.
+tranche_suffix: "_Feb2027Tranche"
+
+# --- Retired / exchange-ineligible families --------------------------------
+# You may have existing reservations for SKUs that can no longer have new reservations purchased. In this case you likely will want them to remain to retain the savings benefit on those SKUs.
+# At the time of creation the Dv3 VM family was a use case where we had RI positions that we wanted to retain.
+# https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/lifecycle/retirements-and-capacity-restrictions
+#
+# This list is a pre-filter only, to avoid wasted API calls and noisy logs.
+# Matching is by base letter + version (e.g. "Standard_D2s_v3" -> "Dv3"),
+# so one entry covers all storage-suffix variants (s/as/ds/ads) of a family.
+retired_families:
+  - Dv3
+
+# --- Operational throttling -------------------------------------------
+# Max number of reservations exchanged in a single run.
+# You may want to throttle this to avoid hitting API limits. You can also adjust the reservation file you provide to be scope to logical boundaries - subs, resource type, reservations allocated to a particular product, or of certain quantities.
+max_exchanges_per_run: 10
+
+# --- Scope ------------------------------------------------------------
+# ReservedResourceTypes this tool is allowed to act on. Keeps the tool from exchanging reservations out of scope (redis, etc.)
+in_scope_resource_types:
+  - VirtualMachines
+  - SqlDatabases
+
+# ============================================================
+# How to run this, once the settings above are filled in
+# ============================================================
+#
+# Option A — ad hoc script (for managing a few RIs or testing)
+# -------------------------------------------------------------------------
+# 1. Install dependencies:
+#      pip install -r requirements.txt
+
+# 2. Get an RI export CSV from the Azure portal: Cost Management + Billing
+#    -> Reservations -> export the list to CSV.
+
+# 3. Authenticate as a user who's a member of Reservation Purchaser + Reservation Administrator (or a group that holds both roles):
+#      az login
+
+# If you need this to run UNATTENDED — e.g. a scheduled task with no one logged in — use .env.example instead:
+#    fill in a service principal's AZURE_TENANT_ID / AZURE_CLIENT_ID / AZURE_CLIENT_SECRET and skip the az login step.
+
+# 4. Run it from the repo root:
+#      python src/run_tranche_exchange.py \
+#        --csv path/to/reservedInstances.csv \
+#        --config config/tranche_config.yaml
+
+# 5. Check the output: a JSON log is written to run_logs/run_<timestamp>.json
+#    with every RI considered and whether it succeeded, was rejected by
+#    Azure's policy check, or errored. There is no dry-run mode — any
+#    eligible RI found will be exchanged for real.
+#
+# Option B — Azure Function (recommended for scheduled, unattended operation)
+# -------------------------------------------------------------------------
+# 1. Deploy src/ as a Python Azure Function with a timer trigger, cadence
+#    matching whatever the working group agrees on (daily/weekly) between
+#    now and Jan 31, 2027.
+
+# 2. Enable a system-assigned Managed Identity on the Function, and add
+#    that identity the Reservation Purchaser and Reservation Administrator roles
+#    (instead of a service principal secret — no .env needed in prod).
+
+# 3. Make sure the timer-triggered entrypoint calls run() from
+#    src/run_tranche_exchange.py with --csv pointing at wherever the
+#    Function reads the current RI export from (e.g. a blob populated by
+#    a scheduled portal export, or a direct Reservation Order API pull).
+
+# 4. Point --config at this file (or a copy of it) so tranche sizes,
+#    throttling, and the retired-family list stay consistent across runs.
+
+# 5. Monitor via Application Insights / the Function's own logs, plus the
+#    JSON run log written each invocation — same as Option A.
+
